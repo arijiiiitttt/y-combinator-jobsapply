@@ -1,0 +1,16 @@
+{
+  "name": "yc-apply",
+  "version": "1.0.0",
+  "description": "Terminal tool to track, draft and submit applications for jobs at Y Combinator startups",
+  "type": "module",
+  "bin": {
+    "yca": "./bin/yca.js"
+  },
+  "scripts": {
+    "start": "node bin/yca.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}
