@@ -1,45 +1,80 @@
-Run `yca` with no arguments for the full-screen app: arrow keys to move, Enter to select,
-Esc to go back. Browse jobs with a live detail pane, add jobs, log replies, queue overnight
-runs, and pick a color scheme (dark, light, solarized, colorblind-friendly, ansi) with a live
-preview. Every action is also available as a plain command (`yca help`).
+<p align="center">
+  <a>
+    <img alt="ycom logo" src="docs/ycom.png" width="132">
+  </a>
+</p>
+<p align="center"><b>Apply to startup jobs from your terminal.</b><br>
+Track jobs, draft applications, log replies and apply overnight in a full screen terminal app.</p>
 
-To use your own logo in the header, put ASCII art in `~/.yc-apply/logo.txt`.
-See `docs/screenshots/`.
+<p align="center"><img src="docs/screenshots/home.png" alt="yca home screen" width="860"></p>
 
-Zero dependencies (Node >= 18). Browser mode is optional.
+## Quick start
 
-    npm link            # gives you the `yca` command (or: node bin/yca.js ...)
-    yca init            # profile
-    yca prefs edit      # defaults: engineering + remote only
-    yca add             # add a job (shows fit vs. your prefs)
-    yca list --fit      # best matches first
-    yca draft 1         # tailored draft
-    yca apply 1         # open page, paste, mark applied
-    yca got 1 "text"    # log a company reply; yca inbox / msg 1 / reply 1 "text"
-    yca stats
+```bash
+npm link          # gives you the `yca` command (or run: node bin/yca.js)
+yca               # opens the full-screen app; first run walks you through setup
+```
 
-## Browser mode (your YC account)
-    npm i playwright && npx playwright install chromium
-    yca browser login       # log in yourself once; session stays in ~/.yc-apply/browser-profile
-    yca browser apply 1     # pastes the draft into the page's message box; YOU press Send
-    yca browser inbox       # prints your YC messages page text
+Zero dependencies (Node 18+). Arrow keys move, **Enter** selects, **Esc** goes back.
+Everything is also available as plain commands — run `yca help`.
 
-It never clicks submit and never stores your password. Page selectors are heuristic
-(first visible textarea; messages URL override: YCA_MESSAGES_URL) and were only tested
-on a local page, not on YC itself. Automating a logged-in account may be against
-YC's terms; use at your own risk.
+## The app
 
-Data: ~/.yc-apply (override with YCA_HOME).
+### Pick a color scheme, with a live preview
+Dark, light, solarized, colorblind-friendly or plain ANSI. Change it any time with `yca theme`.
 
-## Overnight apply
-    yca why 1 "one specific sentence about the company"   # required per job
-    yca queue add --fit            # or: yca queue add 1 2 3
-    yca overnight                  # DRY RUN: fills each form, screenshots, sends nothing
-    yca overnight --submit --at 02:30 --max 10    # wait until 02:30, then send
-    yca overnight report           # results + screenshot paths
+<p align="center"><img src="docs/screenshots/theme.png" alt="color scheme picker" width="860"></p>
 
-Safeguards: only jobs that fit your prefs, have a `why` line and no [placeholders];
-capped at 15 per run (`--max`); random 1-3 min pause between jobs (`--delay s`);
-`--show` shows the browser. Keep the terminal open and the computer awake.
-"submitted" means the Send button was clicked; it cannot confirm YC accepted it,
-so check the screenshots / your YC account in the morning. Run a dry run first.
+### Browse jobs ranked by fit
+Set your preferences once (default: **engineering, remote only**, plus roles, experience range and
+keywords). Every job gets a fit score, and jobs that break your rules are flagged with the reason.
+Unread replies show a ●.
+
+<p align="center"><img src="docs/screenshots/jobs.png" alt="job list with detail pane" width="860"></p>
+
+### Act on a job
+Draft an application, open the page, auto-fill it in a browser, set your company line, change status,
+queue it for overnight, and log replies from the company (they count toward your reply rate).
+
+<p align="center"><img src="docs/screenshots/jobmenu.png" alt="job actions menu" width="860"></p>
+
+### Overnight apply
+Queue jobs that fit, run a dry run to check the screenshots, then submit at a time you choose.
+
+<p align="center"><img src="docs/screenshots/overnight.png" alt="overnight apply screen" width="860"></p>
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `yca` | Open the full-screen app |
+| `yca init` / `yca prefs edit` | Profile and preferences |
+| `yca add` / `yca list [--fit]` / `yca show <id>` | Track jobs, ranked by fit |
+| `yca draft <id>` / `yca apply <id>` | Tailored draft; open page and mark applied |
+| `yca why <id> "text"` | Company-specific line (needed for overnight) |
+| `yca got <id> "text"` / `yca reply <id> "text"` / `yca inbox` / `yca msg <id>` | Message log and reply tracking |
+| `yca queue add --fit` / `yca overnight [--submit] [--at 02:30]` | Overnight apply (dry run by default) |
+| `yca overnight report` | Results and screenshots from the last run |
+| `yca browser login` / `apply <id>` / `inbox` | Your YC account via a real browser |
+| `yca theme [name]` / `yca export` / `yca stats` | Theme, CSV export, pipeline summary |
+
+Data lives in `~/.yc-apply` (override with `YCA_HOME`).
+
+## Browser mode and overnight apply
+
+```bash
+npm i playwright && npx playwright install chromium
+yca browser login        # log in yourself once; no password is stored
+```
+
+- `yca browser apply <id>` pastes your draft into the page's message box. **You press Send.**
+- `yca overnight` fills each queued form and screenshots it. Nothing is sent unless you pass `--submit`.
+- Safeguards: only jobs that fit your preferences, have a company line and no `[placeholders]`; at most 15 per run;
+  a random 1–3 minute pause between jobs.
+
+> **Heads up:** the page selectors are best guesses and were tested on local pages, not on YC itself.
+> "Submitted" means the Send button was clicked — check the screenshots and your account afterward.
+> Automating a logged-in account may be against YC's terms; use at your own risk.
+
+## Custom logo
+Put your own ASCII art in `~/.yc-apply/logo.txt` and it replaces the header mark (colors are kept).
