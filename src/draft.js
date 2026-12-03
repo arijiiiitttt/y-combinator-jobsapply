@@ -26,7 +26,7 @@ ${skillLine}
 
 ${profile.pitch || '[Add 1-2 sentences about something you built and the result it had.]'}
 
-Why ${job.company}: [Write one specific sentence about their product, users or a recent launch — this is the line that gets replies.]
+Why ${job.company}: ${job.why || '[Write one specific sentence about their product, users or a recent launch — this is the line that gets replies.]'}
 
 ${profile.links?.length ? 'Links:\n' + profile.links.map((l) => `- ${l}`).join('\n') + '\n\n' : ''}Happy to chat whenever suits you.
 

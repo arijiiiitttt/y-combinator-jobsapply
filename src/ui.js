@@ -1,46 +1,72 @@
-import readline from "node:readline";
+import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 
-const tty = process.stdout.isTTY && !process.env.NO_COLOR;
-const c = (code) => (s) => (tty ? `\x1b[${code}m${s}\x1b[0m` : String(s));
-export const bold = c('1');
-export const dim = c('2');
-export const red = c('31');
-export const green = c('32');
-export const yellow = c('33');
-export const orange = c('38;5;208');
+// ---- Themes -------------------------------------------------------------
+export const THEMES = {
+  dark:                  { label: 'Dark mode',                          accent: 208, good: 114, bad: 203, warn: 221, mute: 245 },
+  light:                 { label: 'Light mode',                         accent: 166, good: 28,  bad: 160, warn: 130, mute: 240 },
+  solarized:             { label: 'Solarized',                          accent: 166, good: 64,  bad: 160, warn: 136, mute: 244 },
+  'colorblind-friendly': { label: 'Colorblind-friendly (blue/orange)',  accent: 208, good: 33,  bad: 197, warn: 220, mute: 245 },
+  ansi:                  { label: 'ANSI colors only',                   ansi: true, accent: '33', good: '32', bad: '31', warn: '33;1', mute: '90' },
+};
+let T = THEMES.dark;
+export const setTheme = (name) => { T = THEMES[name] || THEMES.dark; };
+
+const useColor = () => (process.stdout.isTTY || process.env.FORCE_COLOR) && !process.env.NO_COLOR;
+const paint = (code, s) => (useColor() ? `\x1b[${code}m${s}\x1b[0m` : String(s));
+const fg = (n) => (T.ansi ? n : `38;5;${n}`);
+
+export const bold = (s) => paint('1', s);
+export const dim = (s) => paint(fg(T.mute), s);
+export const inverse = (s) => paint('7', s);
+export const orange = (s) => paint(fg(T.accent), s);
+export const accent = orange;
+export const green = (s) => paint(fg(T.good), s);
+export const red = (s) => paint(fg(T.bad), s);
+export const yellow = (s) => paint(fg(T.warn), s);
+export const mute = (s) => paint(fg(T.mute), s);
 
 const STATUS_COLOR = {
-  saved: dim, drafted: yellow, applied: orange, interview: green,
-  offer: (s) => bold(green(s)), rejected: red, ghosted: dim,
+  saved: mute, drafted: yellow, applied: orange, interview: green,
+  offer: (s) => bold(green(s)), rejected: red, ghosted: mute,
 };
 export const colorStatus = (s) => (STATUS_COLOR[s] || ((x) => x))(s);
 
-let rl = null;
+// ---- String helpers -----------------------------------------------------
+export const strip = (s) => String(s).replace(/\x1b\[[0-9;]*m/g, '');
+export const vlen = (s) => [...strip(s)].length;
+export const pad = (s, w) => s + ' '.repeat(Math.max(0, w - vlen(s)));
+
+// ---- Prompts (cooked mode) ---------------------------------------------
 const queue = [];
 let waiter = null;
 let closed = false;
+let pipedRl = null;
 
-function getRl() {
-  if (rl) return rl;
-  rl = readline.createInterface({ input: process.stdin, terminal: false });
-  rl.on('line', (l) => {
+function getPipedRl() {
+  if (pipedRl) return pipedRl;
+  pipedRl = readline.createInterface({ input: process.stdin, terminal: false });
+  pipedRl.on('line', (l) => {
     if (waiter) { const w = waiter; waiter = null; w(l); } else queue.push(l);
   });
-  rl.on('close', () => {
+  pipedRl.on('close', () => {
     closed = true;
     if (waiter) { const w = waiter; waiter = null; w(''); }
   });
-  return rl;
+  return pipedRl;
 }
 
 export async function ask(question, def = '') {
-  getRl();
-  process.stdout.write(`${question}${def ? dim(` [${def}]`) : ''}: `);
+  const label = `${question}${def ? dim(` [${def}]`) : ''}: `;
+  if (process.stdin.isTTY) {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    return new Promise((res) => rl.question(label, (a) => { rl.close(); res(a.trim() || def); }));
+  }
+  getPipedRl();
+  process.stdout.write(label);
   const line = queue.length ? queue.shift() : closed ? '' : await new Promise((r) => { waiter = r; });
-  if (!process.stdin.isTTY) process.stdout.write('\n');
-  const a = line.trim();
-  return a || def;
+  process.stdout.write('\n');
+  return line.trim() || def;
 }
 
 export async function confirm(question, def = true) {
@@ -63,10 +89,9 @@ export function openUrl(url) {
 }
 
 export function table(rows, cols) {
-  const strip = (s) => String(s).replace(/\x1b\[[0-9;]*m/g, '');
   const widths = cols.map((col) =>
-    Math.max(col.label.length, ...rows.map((r) => strip(col.get(r)).length)));
-  const line = (cells) => cells.map((cell, i) => cell + ' '.repeat(widths[i] - strip(cell).length)).join('  ');
+    Math.max(col.label.length, ...rows.map((r) => vlen(String(col.get(r))))));
+  const line = (cells) => cells.map((cell, i) => pad(cell, widths[i])).join('  ');
   console.log(bold(line(cols.map((col) => col.label))));
   console.log(dim(widths.map((w) => '─'.repeat(w)).join('  ')));
   for (const r of rows) console.log(line(cols.map((col) => String(col.get(r)))));

@@ -4,9 +4,11 @@ import path from 'node:path';
 import { load, save, findJob, draftsDir, STATUSES, DIR } from '../src/store.js';
 import { draftApplication, matchSkills } from '../src/draft.js';
 import { getPrefs, fit, CATEGORIES } from '../src/prefs.js';
+import { runApp } from '../src/app.js';
+import { THEMES, setTheme } from '../src/ui.js';
 import { ask, confirm, openUrl, table, bold, dim, green, red, orange, yellow, colorStatus } from '../src/ui.js';
 
-const HELP = `${orange(bold('yca'))} — apply to Y Combinator startup jobs from your terminal
+const HELP = `${bold('Y')}  ${orange(bold('yca'))} — apply to Y Combinator startup jobs from your terminal
 
 ${bold('Usage')}  yca <command> [args]
 
@@ -14,6 +16,13 @@ ${bold('Usage')}  yca <command> [args]
   add [url]                Add a job (interactive). Pass the workatastartup/YC URL to prefill
   prefs [edit]             Show / edit preferences (default: engineering, remote only)
   list [status] [--fit]    List jobs with a FIT score; --fit hides ones that break your prefs
+  (no command)             Open the full-screen interactive app
+  theme [name]             Set color theme: ${Object.keys(THEMES).join(' | ')}
+  export [file]            Export all jobs to CSV
+  why <id> <text...>       Set the company-specific line (required for overnight apply)
+  queue [add <ids>|add --fit|clear]   Jobs queued for overnight apply
+  overnight [--submit] [--at HH:MM] [--max N] [--show]   Apply to the queue unattended (dry-run unless --submit)
+  overnight report         Show what the last overnight run did
   browser login            Log in to your YC account once (real browser window, session kept locally)
   browser apply <id>       Open the job, paste your draft into the message box, you press Send
   browser inbox            Read your YC messages page in the terminal
@@ -71,7 +80,126 @@ const logMsg = async (id, from, text) => {
   return j;
 };
 
+const logFile = () => path.join(DIR, 'overnight.log.json');
+const readLog = () => { try { return JSON.parse(fs.readFileSync(logFile(), 'utf8')); } catch { return []; } };
+const PLACEHOLDER = /\[[^\]]+\]/;
+
 const commands = {
+  theme(name) {
+    const data = load();
+    if (!name) return console.log(`Current: ${bold(data.theme || 'dark')}\nAvailable: ${Object.keys(THEMES).join(', ')}`);
+    if (!THEMES[name]) return console.log(red('Unknown theme. ') + Object.keys(THEMES).join(', '));
+    data.theme = name; save(data); setTheme(name);
+    console.log(green(`Theme set to ${name}.`));
+  },
+
+  export(file = 'yca-jobs.csv') {
+    const { jobs } = load();
+    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [['id', 'company', 'title', 'location', 'status', 'applied_at', 'url', 'replies'].join(',')];
+    for (const j of jobs) rows.push([j.id, j.company, j.title, j.location, j.status, j.appliedAt || '', j.url, (j.thread || []).filter((m) => m.from === 'them').length].map(q).join(','));
+    fs.writeFileSync(file, rows.join('\n') + '\n');
+    console.log(green(`Exported ${jobs.length} jobs to ${file}`));
+  },
+
+  why(id, ...text) {
+    const data = load();
+    const j = needJob(data, id);
+    if (!text.length) return console.log(red('Usage: yca why <id> <one specific sentence about the company>'));
+    j.why = text.join(' ');
+    save(data);
+    console.log(green(`Saved for #${j.id}.`));
+  },
+
+  queue(sub, ...ids) {
+    const data = load();
+    const prefs = getPrefs(data);
+    if (sub === 'clear') { data.jobs.forEach((j) => (j.queued = false)); save(data); return console.log(green('Queue cleared.')); }
+    if (sub === 'add') {
+      const pick = ids.includes('--fit')
+        ? data.jobs.filter((j) => ['saved', 'drafted'].includes(j.status) && fit(j, prefs).ok)
+        : ids.map((i) => needJob(data, i));
+      for (const j of pick) {
+        const f = fit(j, prefs);
+        if (!f.ok) { console.log(yellow(`Skipped #${j.id}: ${f.reasons.join(', ')}`)); continue; }
+        j.queued = true;
+      }
+      save(data);
+    }
+    const q = data.jobs.filter((j) => j.queued && j.status !== 'applied');
+    if (!q.length) return console.log(dim('Queue is empty. Add with: yca queue add <ids> | --fit'));
+    table(q, [
+      { label: 'ID', get: (j) => j.id },
+      { label: 'COMPANY', get: (j) => j.company },
+      { label: 'ROLE', get: (j) => j.title },
+      { label: 'READY', get: (j) => (j.why ? green('yes') : red('needs: yca why ' + j.id + ' "..."')) },
+    ]);
+  },
+
+  async overnight(...args) {
+    if (args[0] === 'report') {
+      const log = readLog();
+      if (!log.length) return console.log(dim('No overnight runs yet.'));
+      const last = log[log.length - 1];
+      console.log(bold(`Run ${last.at.slice(0, 16).replace('T', ' ')} UTC`) + dim(last.submit ? '  (submitting)' : '  (dry run)'));
+      for (const r of last.results) console.log(`  #${r.id} ${r.company.padEnd(20)} ${r.state}${r.error ? dim('  ' + r.error) : ''}${r.shot ? dim('\n      ' + r.shot) : ''}`);
+      for (const s of last.skipped) console.log(yellow(`  skipped #${s.id} ${s.company}: ${s.reason}`));
+      return;
+    }
+    const submit = args.includes('--submit');
+    const show = args.includes('--show');
+    const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
+    const max = Number(opt('--max', 15));
+    const at = opt('--at', '');
+    const data = load();
+    needProfile(data);
+    const prefs = getPrefs(data);
+
+    const picked = [], skipped = [];
+    for (const j of data.jobs.filter((x) => x.queued && x.status !== 'applied')) {
+      const f = fit(j, prefs);
+      const { body } = draftApplication(data.profile, j);
+      const reason = !j.url ? 'no apply URL' : !f.ok ? f.reasons.join(', ') : !j.why ? 'no company line (yca why)' : PLACEHOLDER.test(body) ? 'draft has [placeholders] (fix profile.pitch)' : '';
+      if (reason) skipped.push({ id: j.id, company: j.company, reason });
+      else picked.push({ job: j, body });
+    }
+    const batch = picked.slice(0, max);
+    skipped.forEach((s) => console.log(yellow(`Skipping #${s.id} ${s.company}: ${s.reason}`)));
+    if (!batch.length) return console.log(red('Nothing ready to apply to.') + ' See ' + bold('yca queue'));
+    console.log(`${batch.length} job(s) ready${picked.length > max ? ` (capped at ${max})` : ''}. Mode: ${submit ? red('SUBMIT') : green('dry run (fill only, nothing sent)')}`);
+    if (process.stdin.isTTY && !at && !(await confirm('Start now?'))) return;
+
+    if (at) {
+      const m = at.match(/^(\d{1,2}):(\d{2})$/);
+      if (!m) return console.log(red('--at must look like 02:30'));
+      const t = new Date(); t.setHours(+m[1], +m[2], 0, 0);
+      if (t <= new Date()) t.setDate(t.getDate() + 1);
+      console.log(`Waiting until ${t.toString().slice(0, 21)} — keep this terminal open and the computer awake.`);
+      await new Promise((r) => setTimeout(r, t - new Date()));
+    }
+    const b = await import('../src/browser.js').catch((e) => { console.log(red(e.message)); process.exit(1); });
+    const shotDir = path.join(DIR, 'overnight', new Date().toISOString().slice(0, 10));
+    fs.mkdirSync(shotDir, { recursive: true });
+    const results = await b.runBatch(batch, {
+      submit, headless: !show, shotDir,
+      delayMs: opt('--delay') ? [Number(opt('--delay')) * 1000, Number(opt('--delay')) * 1000] : undefined,
+      onResult: (r) => console.log(`#${r.id} → ${r.state}${r.error ? dim('  ' + r.error) : ''}`),
+    }).catch((e) => { console.log(red(e.message)); return []; });
+
+    const d2 = load();
+    for (const r of results) {
+      const j = findJob(d2, r.id);
+      if (r.state === 'submitted') { j.status = 'applied'; j.appliedAt = new Date().toISOString(); j.queued = false; }
+      r.company = j.company;
+    }
+    save(d2);
+    const log = readLog();
+    log.push({ at: new Date().toISOString(), submit, results, skipped });
+    fs.writeFileSync(logFile(), JSON.stringify(log.slice(-30), null, 2));
+    const n = results.filter((r) => r.state === 'submitted').length;
+    console.log(green(`\nDone. ${n} submitted, ${results.length - n} not.`) + ' Review with ' + bold('yca overnight report'));
+  },
+
   async prefs(sub) {
     const data = load();
     const p = getPrefs(data);
@@ -330,7 +458,10 @@ const commands = {
 };
 
 const [cmd, ...args] = process.argv.slice(2);
-if (!cmd || cmd === 'help' || cmd === '-h' || cmd === '--help') {
+setTheme(load().theme);
+if (!cmd && process.stdin.isTTY && process.stdout.isTTY) {
+  await runApp(commands);
+} else if (!cmd || cmd === 'help' || cmd === '-h' || cmd === '--help') {
   console.log(HELP);
 } else if (commands[cmd]) {
   await commands[cmd](...args);

@@ -64,3 +64,52 @@ export async function readInbox() {
   await ctx.close();
   return text;
 }
+
+// ---- Overnight batch ----------------------------------------------------
+// Fills (and optionally submits) each job in one browser session. Returns one
+// result per job: { id, state: 'filled'|'submitted'|'no-box'|'no-send'|'error', shot, error }.
+export async function runBatch(jobs, { submit = false, headless = true, delayMs = [60000, 180000], shotDir, onResult }) {
+  const pw = await loadPlaywright();
+  const chromium = pw.chromium || pw.default?.chromium;
+  const ctx = await chromium.launchPersistentContext(PROFILE_DIR, { headless, viewport: { width: 1280, height: 900 } });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const results = [];
+  for (let i = 0; i < jobs.length; i++) {
+    const { job, body } = jobs[i];
+    const r = { id: job.id, state: 'error' };
+    const page = await ctx.newPage();
+    try {
+      await page.goto(job.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      let box = page.locator('textarea:visible').first();
+      if (!(await box.isVisible().catch(() => false))) {
+        // Many apply flows open the message box behind an "Apply" button.
+        await page.getByRole('button', { name: /^apply/i }).first().click({ timeout: 5000 }).catch(() => {});
+      }
+      box = page.locator('textarea:visible').first();
+      await box.waitFor({ timeout: 8000 });
+      await box.fill(body);
+      r.state = 'filled';
+      if (submit) {
+        const send = page.getByRole('button', { name: /^(send|submit)/i }).first();
+        if (await send.isVisible().catch(() => false)) {
+          await send.click();
+          await page.waitForTimeout(3000);
+          r.state = 'submitted';
+        } else r.state = 'no-send';
+      }
+    } catch (e) {
+      r.state = r.state === 'filled' ? 'filled' : /waiting for|Timeout/.test(e.message) ? 'no-box' : 'error';
+      r.error = e.message.split('\n')[0];
+    }
+    try {
+      r.shot = `${shotDir}/${job.id}-${job.company.replace(/\W+/g, '_')}.png`;
+      await page.screenshot({ path: r.shot, fullPage: true });
+    } catch {}
+    await page.close().catch(() => {});
+    results.push(r);
+    onResult?.(r);
+    if (i < jobs.length - 1) await sleep(delayMs[0] + Math.random() * (delayMs[1] - delayMs[0]));
+  }
+  await ctx.close();
+  return results;
+}

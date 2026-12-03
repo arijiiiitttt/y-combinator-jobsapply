@@ -1,6 +1,6 @@
 {
   "name": "yc-apply",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Terminal tool to track, draft and submit applications for jobs at Y Combinator startups",
   "type": "module",
   "bin": {
